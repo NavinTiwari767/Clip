@@ -22,13 +22,15 @@ export async function GET(
         ai.person_id,
         ai.id_value,
         ai.notes,
+        ai.is_active,
+        ai.deactivated_at,
         ai.created_at,
         COALESCE(SUM(ce.clips), 0)::int AS total_clips
       FROM assigned_ids ai
       LEFT JOIN clip_entries ce ON ai.id = ce.assigned_id
       WHERE ai.person_id = $1
-      GROUP BY ai.id, ai.person_id, ai.id_value, ai.notes, ai.created_at
-      ORDER BY total_clips DESC, ai.id_value ASC;`,
+      GROUP BY ai.id, ai.person_id, ai.id_value, ai.notes, ai.is_active, ai.deactivated_at, ai.created_at
+      ORDER BY ai.is_active DESC, total_clips DESC, ai.id_value ASC;`,
       [personId]
     );
 

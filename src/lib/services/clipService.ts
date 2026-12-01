@@ -201,6 +201,47 @@ export async function deleteAssignedId(id: string): Promise<void> {
   clearClientCache();
 }
 
+// 9b. Mark Assigned ID Completed / Reactivate (Preserves historical clips!)
+export async function toggleAssignedIdStatus(id: string, isActive: boolean): Promise<AssignedId> {
+  const res = await fetch(`/api/assigned-ids/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: isActive }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to update ID status');
+  }
+  const data = await res.json();
+  clearClientCache();
+  return data.assigned_id;
+}
+
+// 9c. Transfer or Share Assigned ID to Another Member (Admin only, preserves past clips!)
+export async function transferAssignedId(
+  sourceAssignedId: string,
+  targetPersonId: string,
+  deactivateSource = true,
+  notes?: string | null
+): Promise<any> {
+  const res = await fetch('/api/assigned-ids/transfer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_assigned_id: sourceAssignedId,
+      target_person_id: targetPersonId,
+      deactivate_source: deactivateSource,
+      notes,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to transfer ID');
+  }
+  clearClientCache();
+  return await res.json();
+}
+
 // 10. Get Clip Entries By Date
 export async function getClipEntriesByDate(dateString: string, force = false): Promise<ClipEntryDetail[]> {
   return fetchWithCache(

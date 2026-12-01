@@ -11,6 +11,8 @@ export interface AssignedId {
   person_id: string;
   id_value: string;
   notes?: string | null;
+  is_active: boolean;
+  deactivated_at?: string | null;
   created_at: string;
   total_clips?: number;
 }

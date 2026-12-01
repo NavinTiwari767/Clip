@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS assigned_ids (
     person_id UUID NOT NULL REFERENCES people(id) ON DELETE CASCADE,
     id_value TEXT NOT NULL CHECK (char_length(trim(id_value)) > 0),
     notes TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    deactivated_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     -- Prevent assigning the exact same ID value twice to the same person
     CONSTRAINT uq_person_id_value UNIQUE (person_id, id_value)

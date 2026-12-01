@@ -324,9 +324,16 @@ export default function MyHistoryPage() {
                 >
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-xs font-mono font-bold text-accent-blue bg-accent-blue/10 border border-accent-blue/20 px-2.5 py-1 rounded-md">
-                        ID {idObj.id_value}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-mono font-bold text-accent-blue bg-accent-blue/10 border border-accent-blue/20 px-2.5 py-1 rounded-md">
+                          ID {idObj.id_value}
+                        </span>
+                        {(idObj as any).is_active === false && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Completed
+                          </span>
+                        )}
+                      </div>
                       {idObj.notes && (
                         <div className="text-[11px] text-foreground-subtle mt-2 truncate">
                           {idObj.notes}

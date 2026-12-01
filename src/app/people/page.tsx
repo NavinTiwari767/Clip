@@ -431,38 +431,54 @@ export default function PeoplePage() {
                       </p>
                     ) : (
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                        {person.assigned_ids.map((idItem) => (
-                          <div
-                            key={idItem.id}
-                            className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs hover:border-accent-purple/40 transition-all"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-mono font-bold text-accent-blue bg-accent-blue/10 px-2 py-0.5 rounded text-xs shrink-0">
-                                ID {idItem.id_value}
-                              </span>
-                              {idItem.notes && (
-                                <span className="text-[11px] text-foreground-subtle truncate max-w-[100px]">
-                                  {idItem.notes}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-bold text-accent-purple font-mono">
-                                {formatNumber(idItem.total_clips || 0)} clips
-                              </span>
-                              {isAdmin && (
-                                <button
-                                  onClick={() => handleDeleteId(idItem.id, idItem.id_value, person.name)}
-                                  className="text-foreground-subtle hover:text-red-400 opacity-60 hover:opacity-100 transition-opacity ml-1"
-                                  title="Delete this assigned ID"
+                        {person.assigned_ids.map((idItem) => {
+                          const isActive = idItem.is_active !== false;
+                          return (
+                            <div
+                              key={idItem.id}
+                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs hover:border-accent-purple/40 transition-all ${
+                                !isActive ? 'opacity-65' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`font-mono font-bold px-2 py-0.5 rounded text-xs shrink-0 ${
+                                    isActive
+                                      ? 'text-accent-blue bg-accent-blue/10'
+                                      : 'text-foreground-muted bg-card line-through'
+                                  }`}
                                 >
-                                  &times;
-                                </button>
-                              )}
+                                  ID {idItem.id_value}
+                                </span>
+                                {!isActive && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                                    Completed
+                                  </span>
+                                )}
+                                {idItem.notes && (
+                                  <span className="text-[11px] text-foreground-subtle truncate max-w-[90px]">
+                                    {idItem.notes}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-bold text-accent-purple font-mono">
+                                  {formatNumber(idItem.total_clips || 0)} clips
+                                </span>
+                                {isAdmin && (
+                                  <button
+                                    onClick={() => handleDeleteId(idItem.id, idItem.id_value, person.name)}
+                                    className="text-foreground-subtle hover:text-red-400 opacity-60 hover:opacity-100 transition-opacity ml-1"
+                                    title="Delete this assigned ID"
+                                  >
+                                    &times;
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

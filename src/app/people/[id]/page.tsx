@@ -8,11 +8,14 @@ import { Button } from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import {
   getPersonById,
+  getPeopleWithIds,
   updatePerson,
   deletePerson,
   createAssignedId,
   updateAssignedId,
   deleteAssignedId,
+  toggleAssignedIdStatus,
+  transferAssignedId,
 } from '@/lib/services/clipService';
 import type { PersonWithIds, AssignedId } from '@/types/database';
 import { useAuth } from '@/lib/useAuth';
@@ -29,6 +32,9 @@ import {
   CheckCircle2,
   Mail,
   Key,
+  ArrowRightLeft,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 import { formatDate, formatNumber } from '@/lib/utils';
 
@@ -67,17 +73,28 @@ export default function PersonDetailPage() {
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  // Transfer ID Modal
+  const [allPeople, setAllPeople] = useState<PersonWithIds[]>([]);
+  const [transferSource, setTransferSource] = useState<AssignedId | null>(null);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [transferDeactivate, setTransferDeactivate] = useState(true);
+  const [transferLoading, setTransferLoading] = useState(false);
+
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const data = await getPersonById(personId);
+      const [data, peopleList] = await Promise.all([
+        getPersonById(personId),
+        getPeopleWithIds(),
+      ]);
       if (!data) {
         router.push('/people');
         return;
       }
       setPerson(data);
+      setAllPeople(peopleList);
       setNameValue(data.name);
       setEmailValue(data.email || '');
       setPasswordValue('');
@@ -356,6 +373,7 @@ export default function PersonDetailPage() {
                 <thead>
                   <tr className="border-b border-border text-xs uppercase tracking-wider text-foreground-subtle">
                     <th className="pb-3 font-semibold">Assigned ID</th>
+                    <th className="pb-3 font-semibold">Status</th>
                     <th className="pb-3 font-semibold text-right">Cumulative Clips</th>
                     <th className="pb-3 font-semibold">Notes / Purpose</th>
                     <th className="pb-3 font-semibold">Assigned Date</th>
@@ -363,12 +381,25 @@ export default function PersonDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {person.assigned_ids.map((idItem) => (
-                    <tr key={idItem.id} className="hover:bg-card-hover transition-colors">
+                  {person.assigned_ids.map((idItem) => {
+                    const isActive = idItem.is_active !== false;
+                    return (
+                    <tr key={idItem.id} className={`hover:bg-card-hover transition-colors ${!isActive ? 'opacity-65' : ''}`}>
                       <td className="py-3.5 font-mono font-bold text-accent-blue text-base">
-                        <span className="px-3 py-1 rounded-lg bg-accent-blue/10 border border-accent-blue/20">
+                        <span className={`px-3 py-1 rounded-lg border ${isActive ? 'bg-accent-blue/10 border-accent-blue/20' : 'bg-card border-border line-through text-foreground-muted'}`}>
                           ID {idItem.id_value}
                         </span>
+                      </td>
+                      <td className="py-3.5">
+                        {isActive ? (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-accent-green/10 text-accent-green border border-accent-green/20">
+                            Active
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Completed
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 text-right font-mono font-extrabold text-accent-purple text-base">
                         {formatNumber(idItem.total_clips || 0)}{' '}
@@ -382,6 +413,37 @@ export default function PersonDetailPage() {
                       </td>
                       {isAdmin && (
                         <td className="py-3.5 text-right space-x-1">
+                          <button
+                            onClick={() => {
+                              const others = allPeople.filter((p) => p.id !== person.id);
+                              setTransferSource(idItem);
+                              setTransferTargetId(others[0]?.id || '');
+                              setTransferDeactivate(true);
+                            }}
+                            className="p-1.5 rounded-lg text-foreground-muted hover:text-accent-blue hover:bg-accent-blue/10 border border-transparent hover:border-accent-blue/20 transition-colors"
+                            title="Transfer / Share ID to another member"
+                          >
+                            <ArrowRightLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={async () => {
+                              try {
+                                await toggleAssignedIdStatus(idItem.id, !isActive);
+                                showNotification(isActive ? `ID ${idItem.id_value} marked completed` : `ID ${idItem.id_value} reactivated`);
+                                loadData();
+                              } catch (err: any) {
+                                alert(err.message);
+                              }
+                            }}
+                            className={`p-1.5 rounded-lg border border-transparent transition-colors ${
+                              isActive
+                                ? 'text-foreground-muted hover:text-amber-300 hover:bg-amber-500/10'
+                                : 'text-accent-green hover:bg-accent-green/10'
+                            }`}
+                            title={isActive ? 'Mark Completed (preserves history)' : 'Reactivate ID'}
+                          >
+                            {isActive ? <Archive className="w-4 h-4" /> : <RotateCcw className="w-4 h-4" />}
+                          </button>
                           <button
                             onClick={() => {
                               setEditingId(idItem);
@@ -403,11 +465,12 @@ export default function PersonDetailPage() {
                         </td>
                       )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-border font-bold">
-                    <td className="pt-4 text-xs uppercase tracking-wider text-foreground-muted">
+                    <td colSpan={2} className="pt-4 text-xs uppercase tracking-wider text-foreground-muted">
                       Total Output Across All {person.assigned_ids.length} IDs:
                     </td>
                     <td className="pt-4 text-right text-lg text-accent-purple">
@@ -633,6 +696,79 @@ export default function PersonDetailPage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* MODAL: TRANSFER / SHARE ID */}
+      <Modal
+        isOpen={!!transferSource}
+        onClose={() => setTransferSource(null)}
+        title={`Transfer / Assign ID ${transferSource?.id_value || ''}`}
+        description={`Handover or share ID ${transferSource?.id_value || ''} from ${person.name} to another member`}
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!transferSource || !transferTargetId) return;
+            setTransferLoading(true);
+            try {
+              await transferAssignedId(transferSource.id, transferTargetId, transferDeactivate);
+              setTransferSource(null);
+              showNotification(`ID ${transferSource.id_value} transferred successfully!`);
+              loadData();
+            } catch (err: any) {
+              alert(err.message || 'Transfer failed');
+            } finally {
+              setTransferLoading(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-foreground-muted uppercase tracking-wider mb-1.5">
+              Target Member
+            </label>
+            <select
+              required
+              value={transferTargetId}
+              onChange={(e) => setTransferTargetId(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm bg-background border border-border rounded-xl text-foreground focus:outline-none focus:border-accent-purple"
+            >
+              {allPeople
+                .filter((p) => p.id !== person.id)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.email ? `(${p.email})` : ''}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-background border border-border cursor-pointer">
+            <input
+              type="checkbox"
+              checked={transferDeactivate}
+              onChange={(e) => setTransferDeactivate(e.target.checked)}
+              className="mt-0.5 rounded border-border text-accent-purple focus:ring-accent-purple"
+            />
+            <div className="text-xs leading-relaxed">
+              <div className="font-semibold text-foreground">
+                Mark finished for {person.name} (Handover)
+              </div>
+              <div className="text-foreground-subtle mt-0.5">
+                {person.name}&apos;s historical clips remain safe, and this ID is hidden from {person.name}&apos;s active entry screen. Uncheck to share simultaneously.
+              </div>
+            </div>
+          </label>
+
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setTransferSource(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={transferLoading} disabled={!transferTargetId}>
+              {transferDeactivate ? 'Handover ID' : 'Share ID'}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </AppShell>
   );

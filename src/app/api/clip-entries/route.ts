@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
     // Single parallel check for ownership AND existing records
     const [ownedRes, existingRes] = await Promise.all([
       pool.query(
-        `SELECT ai.id
+        `SELECT ai.id, ai.is_active
          FROM assigned_ids ai
          JOIN people p ON ai.person_id = p.id
          WHERE ai.id = ANY($1::uuid[]) AND (LOWER(p.email) = LOWER($2) OR p.user_id = $3)`,
@@ -105,11 +105,17 @@ export async function POST(request: NextRequest) {
       ),
     ]);
 
-    const ownedSet = new Set(ownedRes.rows.map((r) => r.id));
+    const ownedMap = new Map(ownedRes.rows.map((r) => [r.id, r.is_active]));
     for (const item of cleaned) {
-      if (!ownedSet.has(item.assigned_id)) {
+      if (!ownedMap.has(item.assigned_id)) {
         return NextResponse.json(
           { error: 'Permission denied: You can only add clips for your own assigned IDs.' },
+          { status: 403 }
+        );
+      }
+      if (ownedMap.get(item.assigned_id) === false) {
+        return NextResponse.json(
+          { error: 'This ID has been marked completed / transferred to another member and is no longer active for you.' },
           { status: 403 }
         );
       }

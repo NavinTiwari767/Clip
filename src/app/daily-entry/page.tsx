@@ -15,8 +15,10 @@ import {
   deleteClipEntry,
   createAssignedId,
   deleteAssignedId,
+  toggleAssignedIdStatus,
+  transferAssignedId,
 } from '@/lib/services/clipService';
-import type { PersonWithIds, ClipEntryDetail } from '@/types/database';
+import type { PersonWithIds, ClipEntryDetail, AssignedId } from '@/types/database';
 import { formatNumber, formatDate } from '@/lib/utils';
 import { useAuth } from '@/lib/useAuth';
 import { format, subDays, addDays, parseISO } from 'date-fns';
@@ -37,6 +39,9 @@ import {
   Hash,
   SlidersHorizontal,
   UserCheck,
+  ArrowRightLeft,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 
 export default function DailyEntryPage() {
@@ -65,6 +70,13 @@ export default function DailyEntryPage() {
   const [editDateValue, setEditDateValue] = useState<string>('');
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  // Admin: Transfer / Handover ID Modal
+  const [transferSource, setTransferSource] = useState<AssignedId | null>(null);
+  const [transferTargetPersonId, setTransferTargetPersonId] = useState<string>('');
+  const [transferDeactivateSource, setTransferDeactivateSource] = useState<boolean>(true);
+  const [transferLoading, setTransferLoading] = useState<boolean>(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
 
   // Member: Single Entry Form state (clickable ID pills, no dropdown)
   const [selectedAssignedId, setSelectedAssignedId] = useState<string>('');
@@ -140,14 +152,19 @@ export default function DailyEntryPage() {
     loadEntriesForDate(selectedDate, false);
   }, [selectedDate]);
 
-  // Auto-select first unlogged assigned ID for Member single form
+  const activeMemberIds = useMemo(() => {
+    if (!currentPerson) return [];
+    return currentPerson.assigned_ids.filter((idObj) => idObj.is_active !== false);
+  }, [currentPerson]);
+
+  // Auto-select first unlogged ACTIVE assigned ID for Member single form
   useEffect(() => {
     if (!isAdmin && currentPerson) {
       const loggedSet = new Set(entries.map((e) => e.assigned_id));
-      const firstUnlogged = currentPerson.assigned_ids.find((idObj) => !loggedSet.has(idObj.id));
+      const firstUnlogged = activeMemberIds.find((idObj) => !loggedSet.has(idObj.id));
       setSelectedAssignedId(firstUnlogged?.id || '');
     }
-  }, [currentPerson, entries, isAdmin]);
+  }, [currentPerson, activeMemberIds, entries, isAdmin]);
 
   // Filter table entries (for Admin filter or Member's own entries)
   const visibleEntries = useMemo(() => {
@@ -212,7 +229,7 @@ export default function DailyEntryPage() {
 
   const handleAdminRemoveId = async (idRecordId: string, idVal: string) => {
     if (!isAdmin || !currentPerson) return;
-    if (!confirm(`Remove ID "${idVal}" from ${currentPerson.name}? All clip records for this ID will also be removed.`)) {
+    if (!confirm(`Permanently delete ID "${idVal}" from ${currentPerson.name}? All clip records for this ID will also be deleted. (Tip: Use Transfer or Mark Completed to keep history!)`)) {
       return;
     }
     try {
@@ -221,6 +238,57 @@ export default function DailyEntryPage() {
       await Promise.all([fetchPeople(true), loadEntriesForDate(selectedDate, true)]);
     } catch (err: any) {
       alert(err.message || 'Failed to remove ID');
+    }
+  };
+
+  const handleToggleIdActive = async (idObj: AssignedId) => {
+    if (!isAdmin || !currentPerson) return;
+    const nextActive = idObj.is_active === false;
+    try {
+      await toggleAssignedIdStatus(idObj.id, nextActive);
+      showNotification(
+        nextActive
+          ? `ID ${idObj.id_value} reactivated for ${currentPerson.name}`
+          : `ID ${idObj.id_value} marked completed (history preserved)`
+      );
+      await fetchPeople(true);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update ID status');
+    }
+  };
+
+  const handleOpenTransferModal = (idObj: AssignedId) => {
+    if (!currentPerson) return;
+    const otherPeople = people.filter((p) => p.id !== currentPerson.id);
+    setTransferSource(idObj);
+    setTransferTargetPersonId(otherPeople[0]?.id || '');
+    setTransferDeactivateSource(true);
+    setTransferError(null);
+  };
+
+  const handleTransferId = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !transferSource || !transferTargetPersonId || !currentPerson) return;
+    setTransferLoading(true);
+    setTransferError(null);
+    try {
+      await transferAssignedId(
+        transferSource.id,
+        transferTargetPersonId,
+        transferDeactivateSource
+      );
+      const targetName = people.find((p) => p.id === transferTargetPersonId)?.name || 'target member';
+      showNotification(
+        transferDeactivateSource
+          ? `ID ${transferSource.id_value} handed over from ${currentPerson.name} to ${targetName}!`
+          : `ID ${transferSource.id_value} shared with ${targetName}!`
+      );
+      setTransferSource(null);
+      await fetchPeople(true);
+    } catch (err: any) {
+      setTransferError(err.message || 'Failed to transfer ID');
+    } finally {
+      setTransferLoading(false);
     }
   };
 
@@ -305,7 +373,7 @@ export default function DailyEntryPage() {
     if (isAdmin || !currentPerson || currentPerson.assigned_ids.length === 0) return;
 
     const existingMap = new Map(entries.map((e) => [e.assigned_id, e]));
-    const pendingEntries = currentPerson.assigned_ids
+    const pendingEntries = activeMemberIds
       .filter((idObj) => !existingMap.has(idObj.id))
       .map((idObj) => ({
         assigned_id: idObj.id,
@@ -420,36 +488,82 @@ export default function DailyEntryPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto pr-1">
-                  {currentPerson.assigned_ids.map((idObj) => (
-                    <div
-                      key={idObj.id}
-                      className="p-3.5 rounded-xl bg-background border border-border hover:border-accent-purple/40 transition-all flex items-center justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-accent-blue text-sm">
-                            ID {idObj.id_value}
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-bold text-accent-purple mt-1 font-mono">
-                          {formatNumber(idObj.total_clips || 0)} total clips
-                        </div>
-                        {idObj.notes && (
-                          <div className="text-[10px] text-foreground-subtle truncate mt-0.5">
-                            {idObj.notes}
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleAdminRemoveId(idObj.id, idObj.id_value)}
-                        className="p-1.5 text-foreground-subtle hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors shrink-0"
-                        title="Remove this assigned ID"
+                  {currentPerson.assigned_ids.map((idObj) => {
+                    const isActive = idObj.is_active !== false;
+                    return (
+                      <div
+                        key={idObj.id}
+                        className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                          isActive
+                            ? 'bg-background border-border hover:border-accent-purple/40'
+                            : 'bg-background/40 border-border/50 opacity-70'
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`font-mono font-bold text-sm ${
+                                isActive ? 'text-accent-blue' : 'text-foreground-muted line-through'
+                              }`}
+                            >
+                              ID {idObj.id_value}
+                            </span>
+                            {!isActive && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                Completed
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-bold text-accent-purple mt-1 font-mono">
+                            {formatNumber(idObj.total_clips || 0)} total clips
+                          </div>
+                          {idObj.notes && (
+                            <div className="text-[10px] text-foreground-subtle truncate mt-0.5">
+                              {idObj.notes}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenTransferModal(idObj)}
+                            className="p-1.5 text-foreground-muted hover:text-accent-blue hover:bg-accent-blue/10 rounded-lg transition-colors"
+                            title="Transfer / Share this ID to another member (keeps history)"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleIdActive(idObj)}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              isActive
+                                ? 'text-foreground-muted hover:text-amber-300 hover:bg-amber-500/10'
+                                : 'text-accent-green hover:bg-accent-green/10'
+                            }`}
+                            title={
+                              isActive
+                                ? 'Mark Completed / Pause (preserves history)'
+                                : 'Reactivate ID for this member'
+                            }
+                          >
+                            {isActive ? (
+                              <Archive className="w-3.5 h-3.5" />
+                            ) : (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdminRemoveId(idObj.id, idObj.id_value)}
+                            className="p-1.5 text-foreground-subtle hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                            title="Permanently delete this ID and its clip entries"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -557,17 +671,17 @@ export default function DailyEntryPage() {
                         : `Logged in as ${user?.email || 'Member'}`}
                     </div>
                     <p className="text-xs text-foreground-muted">
-                      {currentPerson && currentPerson.assigned_ids.length > 0
-                        ? `You have ${currentPerson.assigned_ids.length} assigned ID(s). Enter your clip counts for today or past dates below.`
-                        : 'No IDs are currently assigned to your account. Contact Admin to assign IDs to you.'}
+                      {currentPerson && activeMemberIds.length > 0
+                        ? `You have ${activeMemberIds.length} active assigned ID(s). Enter your clip counts for today or past dates below.`
+                        : 'No active IDs are currently assigned to your account. Contact Admin to assign IDs to you.'}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {currentPerson && currentPerson.assigned_ids.length > 0 && (
+              {currentPerson && activeMemberIds.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-border/70">
-                  {currentPerson.assigned_ids.map((idObj) => (
+                  {activeMemberIds.map((idObj) => (
                     <span
                       key={idObj.id}
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-background border border-border text-xs font-mono"
@@ -580,7 +694,7 @@ export default function DailyEntryPage() {
               )}
             </div>
 
-            {currentPerson && currentPerson.assigned_ids.length > 0 && (
+            {currentPerson && activeMemberIds.length > 0 && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* LEFT (2 cols): Quick Multi-ID Entry Sheet for Member */}
                 <div className="lg:col-span-2 p-6 rounded-2xl bg-card border border-border shadow-xl">
@@ -591,7 +705,7 @@ export default function DailyEntryPage() {
                         My Assigned IDs — Clip Entry Sheet
                       </h3>
                       <p className="text-xs text-foreground-muted">
-                        Enter clips for your assigned IDs on {formatDate(selectedDate, 'dd MMM yyyy')}
+                        Enter clips for your active assigned IDs on {formatDate(selectedDate, 'dd MMM yyyy')}
                       </p>
                     </div>
 
@@ -607,7 +721,7 @@ export default function DailyEntryPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                    {currentPerson.assigned_ids.map((idObj) => {
+                    {activeMemberIds.map((idObj) => {
                       const existingEntry = entries.find((e) => e.assigned_id === idObj.id);
                       const isLogged = !!existingEntry;
 
@@ -713,7 +827,7 @@ export default function DailyEntryPage() {
                           1. Your Assigned IDs (Click to select)
                         </label>
                         <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-2 rounded-xl bg-background border border-border">
-                          {currentPerson.assigned_ids.map((idObj) => {
+                          {activeMemberIds.map((idObj) => {
                             const isLogged = entries.some((e) => e.assigned_id === idObj.id);
                             const isSelected = selectedAssignedId === idObj.id;
                             return (
@@ -1011,6 +1125,75 @@ export default function DailyEntryPage() {
             </Button>
             <Button type="submit" variant="primary" size="sm" isLoading={editLoading}>
               Save Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL: ADMIN TRANSFER / HANDOVER ID TO ANOTHER MEMBER */}
+      <Modal
+        isOpen={!!transferSource}
+        onClose={() => setTransferSource(null)}
+        title={`Transfer / Assign ID ${transferSource?.id_value || ''}`}
+        description={`Move or share ID ${transferSource?.id_value || ''} from ${currentPerson?.name || ''} to another member`}
+      >
+        <form onSubmit={handleTransferId} className="space-y-4">
+          {transferError && (
+            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+              {transferError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground-muted uppercase tracking-wider mb-1.5">
+              Transfer To Member
+            </label>
+            <select
+              required
+              value={transferTargetPersonId}
+              onChange={(e) => setTransferTargetPersonId(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm bg-background border border-border rounded-xl text-foreground focus:outline-none focus:border-accent-purple"
+            >
+              {people
+                .filter((p) => p.id !== currentPerson?.id)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.email ? `(${p.email})` : ''}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-background border border-border cursor-pointer">
+            <input
+              type="checkbox"
+              checked={transferDeactivateSource}
+              onChange={(e) => setTransferDeactivateSource(e.target.checked)}
+              className="mt-0.5 rounded border-border text-accent-purple focus:ring-accent-purple"
+            />
+            <div className="text-xs leading-relaxed">
+              <div className="font-semibold text-foreground">
+                Mark finished for {currentPerson?.name} (Handover)
+              </div>
+              <div className="text-foreground-subtle mt-0.5">
+                {currentPerson?.name}&apos;s past clips on ID {transferSource?.id_value} remain 100% safe in reports &amp; history, and this ID disappears from their active clip entry screen. Uncheck to share simultaneously.
+              </div>
+            </div>
+          </label>
+
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setTransferSource(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={transferLoading}
+              disabled={!transferTargetPersonId}
+              leftIcon={<ArrowRightLeft className="w-3.5 h-3.5" />}
+            >
+              {transferDeactivateSource ? 'Handover ID' : 'Share ID'}
             </Button>
           </div>
         </form>
